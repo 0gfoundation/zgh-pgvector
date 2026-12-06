@@ -4,7 +4,7 @@
 # src/bin/pg_upgrade/exec.c, check_bin_dir) from the Postgres source of the same version.
 # They find zonky's lib/libpq.5 through an rpath of $ORIGIN/../lib
 # (@loader_path/../lib on macOS), the way zonky's own binaries do.
-# Usage: build-tools.sh <pg_version> <stage_dir>   (macOS or Linux; Linux needs build-essential)
+# Usage: build-tools.sh <pg_version> <stage_dir>   (macOS or Linux; Linux needs build-essential, bison, flex, perl)
 set -euo pipefail
 ver=$1 stage=$2
 programs=(pg_upgrade pg_controldata pg_resetwal pg_dump pg_dumpall pg_restore psql vacuumdb)

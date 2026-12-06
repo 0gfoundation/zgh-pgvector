@@ -47,7 +47,7 @@ jobs:
             set -euo pipefail
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
-            apt-get install -y -qq --no-install-recommends ca-certificates curl bzip2 build-essential >/dev/null
+            apt-get install -y -qq --no-install-recommends ca-certificates curl bzip2 build-essential bison flex perl >/dev/null
             /w/scripts/build-tools.sh "${1%.*}" /out/stage' _ "$PG_VERSION"
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/stage"
 
