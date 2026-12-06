@@ -1,8 +1,6 @@
 name: tools
 
 on:
-  push:
-    branches: [pgtools-18.7]
   workflow_dispatch:
     inputs:
       pg_version:
