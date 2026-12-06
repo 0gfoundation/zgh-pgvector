@@ -24,12 +24,21 @@ tar -xzf "$vtar" -C pg
 tar -xzf "$ttar" -C pg
 new=$PWD/pg/bin
 
-# Nothing from this machine's Postgres may help: the new tree runs on its own.
+# The new tree must run on its own libpq: on Linux the host may have a system one
+# (a Postgres 17 install brings it), so check where each program resolves it.
+case "$(uname -s)" in
+  Linux)
+    for p in pg_upgrade pg_dump pg_dumpall pg_restore psql vacuumdb; do
+      lib=$(ldd "$new/$p" | awk '/libpq\.so\.5/ {print $3}')
+      case "$lib" in "$work/pg/lib/"*) ;; *) echo "$p loads libpq from '$lib', not $work/pg/lib" >&2; exit 1 ;; esac
+    done ;;
+esac
 for p in pg_upgrade pg_controldata pg_resetwal pg_dump pg_dumpall pg_restore psql vacuumdb; do
   "$new/$p" --version
 done
 
 mkdir s
+trap '"$new/pg_ctl" -D "$work/new" -m fast stop >/dev/null 2>&1 || true; "$old/pg_ctl" -D "$work/old" -m fast stop >/dev/null 2>&1 || true' EXIT
 "$old/initdb" -D old -U zgh -A trust -E UTF8 --locale=C >/dev/null
 "$old/pg_ctl" -D old -l old.log -w -o "-c listen_addresses='' -k $work/s" start >/dev/null || { cat old.log; exit 1; }
 "$new/psql" -h "$work/s" -U zgh -d postgres -XAtq -v ON_ERROR_STOP=1 <<'SQL'
@@ -46,7 +55,6 @@ mkdir run && cd run
 cd ..
 
 "$new/pg_ctl" -D new -l new.log -w -o "-c listen_addresses='' -k $work/s" start >/dev/null || { cat new.log; exit 1; }
-trap '"$new/pg_ctl" -D "$work/new" -m fast stop >/dev/null || true' EXIT
 v=$("$new/psql" -h "$work/s" -U zgh -d postgres -XAtq -c 'SHOW server_version_num')
 n=$("$new/psql" -h "$work/s" -U zgh -d postgres -XAtq -c "SELECT count(*) FROM items")
 echo "server_version_num: $v, rows: $n"

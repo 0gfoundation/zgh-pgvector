@@ -6,6 +6,9 @@ on:
       pg_version:
         description: Postgres version, the one of the zonky bundle the tools run beside
         default: "18.7.0"
+      revision:
+        description: Release suffix for a rebuild of the same version, e.g. -r2 (released assets never change)
+        default: ""
 
 permissions:
   contents: read
@@ -26,7 +29,7 @@ jobs:
       run:
         shell: bash
     env:
-      ASSET: pgtools-${{ inputs.pg_version || '18.7.0' }}-${{ matrix.target }}.tar.gz
+      ASSET: pgtools-${{ inputs.pg_version || '18.7.0' }}${{ inputs.revision }}-${{ matrix.target }}.tar.gz
     steps:
       - uses: actions/checkout@v7
 
@@ -45,7 +48,7 @@ jobs:
             set -euo pipefail
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
-            apt-get install -y -qq --no-install-recommends ca-certificates curl bzip2 build-essential bison flex perl >/dev/null
+            apt-get install -y -qq --no-install-recommends ca-certificates curl bzip2 build-essential bison flex perl patchelf >/dev/null
             /w/scripts/build-tools.sh "${1%.*}" /out/stage' _ "$PG_VERSION"
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/stage"
 
@@ -80,7 +83,8 @@ jobs:
 
   release:
     needs: build
-    # Runs from a branch build and smoke only; main publishes.
+    # A run from main publishes. A branch run only builds and smoke-tests; its artifacts
+    # can be published by hand as they are (release.sh's own checks do not apply then).
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -96,7 +100,7 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: pgtools-${{ inputs.pg_version || '18.7.0' }}
+          TAG: pgtools-${{ inputs.pg_version || '18.7.0' }}${{ inputs.revision }}
         run: |
           cd dist
           ../scripts/release.sh "$TAG" 4 \

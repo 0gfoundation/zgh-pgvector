@@ -4,7 +4,7 @@
 # src/bin/pg_upgrade/exec.c, check_bin_dir) from the Postgres source of the same version.
 # They find zonky's lib/libpq.5 through an rpath of $ORIGIN/../lib
 # (@loader_path/../lib on macOS), the way zonky's own binaries do.
-# Usage: build-tools.sh <pg_version> <stage_dir>   (macOS or Linux; Linux needs build-essential, bison, flex, perl)
+# Usage: build-tools.sh <pg_version> <stage_dir>   (macOS or Linux; Linux needs build-essential, bison, flex, perl, patchelf)
 set -euo pipefail
 ver=$1 stage=$2
 programs=(pg_upgrade pg_controldata pg_resetwal pg_dump pg_dumpall pg_restore psql vacuumdb)
@@ -27,7 +27,7 @@ case "$(uname -s)" in
     rpath='-Wl,-rpath,@loader_path/../lib'
     jobs=$(sysctl -n hw.ncpu) ;;
   *)
-    rpath='-Wl,-rpath,$$ORIGIN/../lib'
+    rpath=''   # set with patchelf after the build: a $ORIGIN survives no make or shell layer
     jobs=$(nproc) ;;
 esac
 
@@ -42,7 +42,7 @@ for p in "${programs[@]}"; do
   dir=src/bin/$p
   [ "$p" = pg_dumpall ] || [ "$p" = pg_restore ] && dir=src/bin/pg_dump
   [ "$p" = vacuumdb ] && dir=src/bin/scripts
-  make -s -j"$jobs" -C "$dir" LDFLAGS_EX="$rpath" "$p"
+  make -s -j"$jobs" -C "$dir" ${rpath:+LDFLAGS_EX="$rpath"} "$p"
   cp "$dir/$p" "$stage/bin/$p"
 done
 
@@ -58,6 +58,12 @@ case "$(uname -s)" in
     bad=$(for p in "${programs[@]}"; do otool -L "$stage/bin/$p" | tail -n +2 | awk '{print $1}'; done \
       | grep -vE '^(/usr/lib/|/System/|@rpath/libpq\.5\.dylib)' || true) ;;
   *)
+    for p in "${programs[@]}"; do patchelf --set-rpath '$ORIGIN/../lib' "$stage/bin/$p"; done
+    # The rpath is the one thing that finds zonky's libpq on a host with none of its own.
+    for p in "${programs[@]}"; do
+      got=$(readelf -d "$stage/bin/$p" | awk '/RUNPATH|RPATH/ {gsub(/[\[\]]/,"",$NF); print $NF}')
+      [ "$got" = '$ORIGIN/../lib' ] || { echo "$p: rpath is '$got', not \$ORIGIN/../lib" >&2; exit 1; }
+    done
     echo "--- ldd"
     for p in "${programs[@]}"; do ldd "$stage/bin/$p" || true; done
     bad=$(for p in "${programs[@]}"; do readelf -d "$stage/bin/$p" | awk '/NEEDED/ {gsub(/[\[\]]/,"",$5); print $5}'; done \
