@@ -30,7 +30,8 @@ case "$(uname -s)" in
   Linux)
     for p in pg_upgrade pg_dump pg_dumpall pg_restore psql vacuumdb; do
       lib=$(ldd "$new/$p" | awk '/libpq\.so\.5/ {print $3}')
-      case "$lib" in "$work/pg/lib/"*) ;; *) echo "$p loads libpq from '$lib', not $work/pg/lib" >&2; exit 1 ;; esac
+      lib=$(realpath "$lib" 2>/dev/null || echo "$lib")
+      case "$lib" in "$(realpath "$work")/pg/lib/"*) ;; *) echo "$p loads libpq from '$lib', not $work/pg/lib" >&2; exit 1 ;; esac
     done ;;
 esac
 for p in pg_upgrade pg_controldata pg_resetwal pg_dump pg_dumpall pg_restore psql vacuumdb; do
