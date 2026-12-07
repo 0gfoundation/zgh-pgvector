@@ -1,0 +1,107 @@
+name: tools
+
+on:
+  workflow_dispatch:
+    inputs:
+      pg_version:
+        description: Postgres version, the one of the zonky bundle the tools run beside
+        default: "18.7.0"
+      revision:
+        description: Release suffix for a rebuild of the same version, e.g. -r2 (released assets never change)
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: darwin-arm64v8, runner: macos-15, os: macos }
+          - { target: darwin-amd64, runner: macos-15-intel, os: macos }
+          - { target: linux-amd64, runner: ubuntu-latest, os: linux }
+          - { target: linux-arm64v8, runner: ubuntu-24.04-arm, os: linux }
+    defaults:
+      run:
+        shell: bash
+    env:
+      ASSET: pgtools-${{ inputs.pg_version || '18.7.0' }}${{ inputs.revision }}-${{ matrix.target }}.tar.gz
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build (macOS)
+        if: matrix.os == 'macos'
+        run: scripts/build-tools.sh "${PG_VERSION%.*}" "$RUNNER_TEMP/stage"
+        env:
+          PG_VERSION: ${{ inputs.pg_version || '18.7.0' }}
+
+      - name: Build (Debian bookworm)
+        if: matrix.os == 'linux'
+        env:
+          PG_VERSION: ${{ inputs.pg_version || '18.7.0' }}
+        run: |
+          docker run --rm -v "$PWD:/w" -v "$RUNNER_TEMP:/out" debian:bookworm bash -c '
+            set -euo pipefail
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends ca-certificates curl bzip2 build-essential bison flex perl patchelf >/dev/null
+            /w/scripts/build-tools.sh "${1%.*}" /out/stage' _ "$PG_VERSION"
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/stage"
+
+      - name: Package
+        run: scripts/package.sh "$RUNNER_TEMP/stage" "$ASSET"
+
+      - name: Old Postgres 17 (macOS)
+        if: matrix.os == 'macos'
+        run: |
+          brew install --quiet postgresql@17
+          echo "OLD_BIN=$(brew --prefix postgresql@17)/bin" >> "$GITHUB_ENV"
+
+      - name: Old Postgres 17 (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get install -y -qq postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq postgresql-17 >/dev/null
+          echo "OLD_BIN=/usr/lib/postgresql/17/bin" >> "$GITHUB_ENV"
+
+      - name: pg_upgrade smoke in zonky ${{ inputs.pg_version || '18.7.0' }}
+        run: |
+          curl -fsSL --retry 5 -o pgvector.tar.gz \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/pgvector-0.8.7-pg18/pgvector-0.8.7-pg18-${{ matrix.target }}.tar.gz"
+          scripts/smoke-tools.sh "${{ matrix.target }}" "${{ inputs.pg_version || '18.7.0' }}" pgvector.tar.gz "$ASSET" "$OLD_BIN"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ env.ASSET }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    # A run from main publishes. A branch run only builds and smoke-tests; its artifacts
+    # can be published by hand as they are (release.sh's own checks do not apply then).
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: pgtools-${{ inputs.pg_version || '18.7.0' }}${{ inputs.revision }}
+        run: |
+          cd dist
+          ../scripts/release.sh "$TAG" 4 \
+            "pg_upgrade and the programs it runs beside zonky's initdb, pg_ctl and postgres, built from the Postgres ${{ inputs.pg_version || '18.7.0' }} source, smoke-tested by upgrading a Postgres 17 cluster in zonky embedded-postgres-binaries ${{ inputs.pg_version || '18.7.0' }}. Built by run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."

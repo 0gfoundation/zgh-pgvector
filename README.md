@@ -101,3 +101,27 @@ update the pins in zgh.
 
 `LICENSE` is pgvector's license (the PostgreSQL License). Every tarball
 ships it.
+
+## pg_upgrade tools
+
+zonky's bundle ships only `initdb`, `pg_ctl` and `postgres`. `pg_upgrade`
+needs more in the new cluster's bin dir (`check_bin_dir` in
+`src/bin/pg_upgrade/exec.c`): `pg_controldata`, `pg_resetwal`, `pg_dump`,
+`pg_dumpall`, `pg_restore`, `psql` and `vacuumdb`. Workflow **tools**
+(`scripts/build-tools.sh`) builds those and `pg_upgrade` itself from the
+official source tarball of the same version, checked against postgresql.org's
+published SHA-256, for the four macOS and Linux targets. Windows is not built.
+
+The build leaves out readline, ICU, zlib and TLS, so the programs link only
+system libraries and zonky's own `lib/libpq.5`, found through an rpath of
+`@loader_path/../lib` (macOS) or `$ORIGIN/../lib` (Linux). Release
+`pgtools-<version>` holds `pgtools-<version>-<target>.tar.gz`, which unpacks to
+`bin/<program>` and `LICENSE`, laid out to unpack over the unpacked bundle.
+
+The smoke test (`scripts/smoke-tools.sh`) unpacks bundle, pgvector and tools
+into one tree, makes a Postgres 17 cluster (Homebrew or PGDG), and runs
+`pg_upgrade --check`, `pg_upgrade`, then starts the new cluster and counts the rows.
+
+```sh
+gh workflow run tools.yml -R 0gfoundation/zgh-pgvector -f pg_version=18.7.0
+```
